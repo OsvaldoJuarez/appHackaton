@@ -55,12 +55,12 @@ export default function GrabarScreen() {
         throw new Error("Falta uri o userId");
       }
 
-      // Leer el archivo como base64
-      const base64 = await FileSystem.readAsStringAsync(uri, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
+    // Leer el archivo como base64 (API nueva de expo-file-system)
+    const base64 = await FileSystem.readAsStringAsync(uri, {
+      encoding: 'base64',
+    });
 
-      // Convertir base64 a ArrayBuffer
+    // Convertir base64 a ArrayBuffer
       const arrayBuffer = decode(base64);
 
       // Nombre del archivo: userId/timestamp.m4a
