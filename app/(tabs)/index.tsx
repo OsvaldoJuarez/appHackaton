@@ -1,98 +1,228 @@
-import { Image } from 'expo-image';
-import { Platform, StyleSheet } from 'react-native';
+import { AudioModule, RecordingPresets, useAudioRecorder } from "expo-audio";
+import * as FileSystem from "expo-file-system";
+import { useEffect, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { ensureAnonymousUser } from "../../lib/auth";
+import { supabase } from "../../lib/supabase";
 
-import { HelloWave } from '@/components/hello-wave';
-import ParallaxScrollView from '@/components/parallax-scroll-view';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Link } from 'expo-router';
+export default function GrabarScreen() {
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const [isRecording, setIsRecording] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [unlockDays, setUnlockDays] = useState(1);
+  const [userId, setUserId] = useState<string | null>(null);
 
-export default function HomeScreen() {
+  // Inicializar usuario anónimo y permisos al cargar
+  useEffect(() => {
+    (async () => {
+      const status = await AudioModule.requestRecordingPermissionsAsync();
+      if (!status.granted) {
+        Alert.alert("Permiso requerido", "Necesitamos acceso al micrófono.");
+      }
+
+      const user = await ensureAnonymousUser();
+      if (user) setUserId(user.id);
+    })();
+  }, []);
+
+  async function startRecording() {
+    try {
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
+      setIsRecording(true);
+    } catch (err) {
+      console.error("Error al grabar:", err);
+      Alert.alert("Error", "No se pudo iniciar la grabación");
+    }
+  }
+
+  async function stopAndUpload() {
+    try {
+      setIsRecording(false);
+      setIsUploading(true);
+
+      await audioRecorder.stop();
+      const uri = audioRecorder.uri;
+
+      if (!uri || !userId) {
+        throw new Error("Falta uri o userId");
+      }
+
+      // Leer el archivo como base64
+      const base64 = await FileSystem.readAsStringAsync(uri, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+
+      // Convertir base64 a ArrayBuffer
+      const arrayBuffer = decode(base64);
+
+      // Nombre del archivo: userId/timestamp.m4a
+      const fileName = `${userId}/${Date.now()}.m4a`;
+
+      // Subir a Supabase Storage
+      const { error: uploadError } = await supabase.storage
+        .from("voice-capsules")
+        .upload(fileName, arrayBuffer, {
+          contentType: "audio/m4a",
+        });
+
+      if (uploadError) throw uploadError;
+
+      // Calcular fecha de unlock
+      const unlockDate = new Date();
+      unlockDate.setDate(unlockDate.getDate() + unlockDays);
+
+      // Insertar en la tabla capsules
+      const { error: insertError } = await supabase.from("capsules").insert({
+        user_id: userId,
+        audio_url: fileName,
+        unlock_date: unlockDate.toISOString(),
+      });
+
+      if (insertError) throw insertError;
+
+      Alert.alert("¡Listo!", "Tu cápsula fue guardada.");
+    } catch (err: any) {
+      console.error("Error completo:", err);
+      Alert.alert("Error", err.message || "No se pudo guardar");
+    } finally {
+      setIsUploading(false);
+    }
+  }
+
   return (
-    <ParallaxScrollView
-      headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-      headerImage={
-        <Image
-          source={require('@/assets/images/partial-react-logo.png')}
-          style={styles.reactLogo}
-        />
-      }>
-      <ThemedView style={styles.titleContainer}>
-        <ThemedText type="title">Welcome!</ThemedText>
-        <HelloWave />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 1: Try it</ThemedText>
-        <ThemedText>
-          Edit <ThemedText type="defaultSemiBold">app/(tabs)/index.tsx</ThemedText> to see changes.
-          Press{' '}
-          <ThemedText type="defaultSemiBold">
-            {Platform.select({
-              ios: 'cmd + d',
-              android: 'cmd + m',
-              web: 'F12',
-            })}
-          </ThemedText>{' '}
-          to open developer tools.
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <Link href="/modal">
-          <Link.Trigger>
-            <ThemedText type="subtitle">Step 2: Explore</ThemedText>
-          </Link.Trigger>
-          <Link.Preview />
-          <Link.Menu>
-            <Link.MenuAction title="Action" icon="cube" onPress={() => alert('Action pressed')} />
-            <Link.MenuAction
-              title="Share"
-              icon="square.and.arrow.up"
-              onPress={() => alert('Share pressed')}
-            />
-            <Link.Menu title="More" icon="ellipsis">
-              <Link.MenuAction
-                title="Delete"
-                icon="trash"
-                destructive
-                onPress={() => alert('Delete pressed')}
-              />
-            </Link.Menu>
-          </Link.Menu>
-        </Link>
+    <View style={styles.container}>
+      <Text style={styles.subtitle}>
+        Graba lo que sientes hoy.{"\n"}Escúchalo cuando estés listo.
+      </Text>
 
-        <ThemedText>
-          {`Tap the Explore tab to learn more about what's included in this starter app.`}
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 3: Get a fresh start</ThemedText>
-        <ThemedText>
-          {`When you're ready, run `}
-          <ThemedText type="defaultSemiBold">npm run reset-project</ThemedText> to get a fresh{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> directory. This will move the current{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> to{' '}
-          <ThemedText type="defaultSemiBold">app-example</ThemedText>.
-        </ThemedText>
-      </ThemedView>
-    </ParallaxScrollView>
+      <Pressable
+        onPress={isRecording ? stopAndUpload : startRecording}
+        disabled={isUploading}
+        style={[styles.button, isRecording && styles.buttonRecording]}
+      >
+        {isUploading ? (
+          <ActivityIndicator size="large" color="#FFFFFF" />
+        ) : (
+          <Text style={styles.buttonText}>{isRecording ? "⏹" : "🎤"}</Text>
+        )}
+      </Pressable>
+
+      <Text style={styles.status}>
+        {isUploading
+          ? "Subiendo..."
+          : isRecording
+            ? "Grabando... (toca para detener)"
+            : "Toca para empezar"}
+      </Text>
+
+      <View style={styles.lockSelector}>
+        <Text style={styles.lockLabel}>
+          ¿En cuántos días se abrirá el candado?
+        </Text>
+        <View style={styles.lockOptions}>
+          {[1, 3, 7, 14].map((days) => (
+            <Pressable
+              key={days}
+              onPress={() => setUnlockDays(days)}
+              style={[
+                styles.lockOption,
+                unlockDays === days && styles.lockOptionActive,
+              ]}
+            >
+              <Text style={styles.lockOptionText}>
+                {days} {days === 1 ? "día" : "días"}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+    </View>
   );
 }
 
+// Helper para convertir base64 a ArrayBuffer
+function decode(base64: string): ArrayBuffer {
+  const binaryString = atob(base64);
+  const bytes = new Uint8Array(binaryString.length);
+  for (let i = 0; i < binaryString.length; i++) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
 const styles = StyleSheet.create({
-  titleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+  container: {
+    flex: 1,
+    backgroundColor: "#0F1729",
+    alignItems: "center",
+    paddingTop: 40,
+    paddingHorizontal: 20,
   },
-  stepContainer: {
-    gap: 8,
-    marginBottom: 8,
+  subtitle: {
+    color: "#9CA3AF",
+    fontSize: 16,
+    textAlign: "center",
+    marginBottom: 60,
   },
-  reactLogo: {
-    height: 178,
-    width: 290,
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
+  button: {
+    width: 160,
+    height: 160,
+    borderRadius: 80,
+    backgroundColor: "#8B7FFF",
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#8B7FFF",
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.6,
+    shadowRadius: 20,
+    elevation: 10,
+  },
+  buttonRecording: {
+    backgroundColor: "#EF4444",
+  },
+  buttonText: {
+    fontSize: 64,
+  },
+  status: {
+    color: "#9CA3AF",
+    marginTop: 20,
+    fontSize: 14,
+  },
+  lockSelector: {
+    marginTop: 60,
+    width: "100%",
+  },
+  lockLabel: {
+    color: "#9CA3AF",
+    textAlign: "center",
+    marginBottom: 12,
+  },
+  lockOptions: {
+    flexDirection: "row",
+    justifyContent: "space-around",
+  },
+  lockOption: {
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    backgroundColor: "#1A2238",
+    borderWidth: 1,
+    borderColor: "#2D3748",
+  },
+  lockOptionActive: {
+    backgroundColor: "#8B7FFF",
+    borderColor: "#8B7FFF",
+  },
+  lockOptionText: {
+    color: "#FFFFFF",
+    fontSize: 14,
   },
 });

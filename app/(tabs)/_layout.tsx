@@ -1,33 +1,42 @@
-import { Tabs } from 'expo-router';
-import React from 'react';
-
-import { HapticTab } from '@/components/haptic-tab';
-import { IconSymbol } from '@/components/ui/icon-symbol';
-import { Colors } from '@/constants/theme';
-import { useColorScheme } from '@/hooks/use-color-scheme';
+import { Tabs } from "expo-router";
 
 export default function TabLayout() {
-  const colorScheme = useColorScheme();
-
   return (
     <Tabs
       screenOptions={{
-        tabBarActiveTintColor: Colors[colorScheme ?? 'light'].tint,
-        headerShown: false,
-        tabBarButton: HapticTab,
-      }}>
+        tabBarActiveTintColor: "#8B7FFF",
+        tabBarInactiveTintColor: "#6B7280",
+        tabBarStyle: {
+          backgroundColor: "#1A2238",
+          borderTopColor: "#2D3748",
+        },
+        headerStyle: {
+          backgroundColor: "#1A2238",
+        },
+        headerTitleStyle: {
+          color: "#FFFFFF",
+        },
+      }}
+    >
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Home',
-          tabBarIcon: ({ color }) => <IconSymbol size={28} name="house.fill" color={color} />,
+          title: "Grabar",
+          tabBarLabel: "Grabar",
         }}
       />
       <Tabs.Screen
-        name="explore"
+        name="capsulas"
         options={{
-          title: 'Explore',
-          tabBarIcon: ({ color }) => <IconSymbol size={28} name="paperplane.fill" color={color} />,
+          title: "Mis Cápsulas",
+          tabBarLabel: "Cápsulas",
+        }}
+      />
+      <Tabs.Screen
+        name="viaje"
+        options={{
+          title: "Mi Viaje",
+          tabBarLabel: "Viaje",
         }}
       />
     </Tabs>
