@@ -1,10 +1,25 @@
-import { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, Pressable, Alert, ActivityIndicator, ToastAndroid, Platform } from 'react-native';
-import { useAudioRecorder, RecordingPresets, AudioModule, setAudioModeAsync } from 'expo-audio';
-import * as FileSystem from 'expo-file-system/legacy';
-import { supabase } from '../../lib/supabase';
-import { ensureAnonymousUser } from '../../lib/auth';
-import { transcribeAudio, analyzeAndConfront } from '../../lib/ai';
+import {
+  AudioModule,
+  RecordingPresets,
+  setAudioModeAsync,
+  useAudioRecorder,
+} from "expo-audio";
+import * as FileSystem from "expo-file-system/legacy";
+import { useEffect, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  Linking,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  ToastAndroid,
+  View,
+} from "react-native";
+import { analyzeAndConfront, transcribeAudio } from "../../lib/ai";
+import { ensureAnonymousUser } from "../../lib/auth";
+import { supabase } from "../../lib/supabase";
 
 export default function GrabarScreen() {
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
@@ -12,30 +27,39 @@ export default function GrabarScreen() {
   const [isUploading, setIsUploading] = useState(false);
   const [userId, setUserId] = useState<string | null>(null);
 
+  // Setup inicial: permisos, modo audio y usuario anónimo
   useEffect(() => {
     (async () => {
-      const status = await AudioModule.requestRecordingPermissionsAsync();
-      if (!status.granted) {
-        Alert.alert('Permiso requerido', 'Necesitamos acceso al micrófono.');
-        return;
+      try {
+        const status = await AudioModule.requestRecordingPermissionsAsync();
+        if (!status.granted) {
+          Alert.alert("Permiso requerido", "Necesitamos acceso al micrófono.");
+          return;
+        }
+
+        await setAudioModeAsync({
+          allowsRecording: true,
+          playsInSilentMode: true,
+        });
+
+        const user = await ensureAnonymousUser();
+        if (user) {
+          setUserId(user.id);
+          console.log("🆔 USER ID ACTUAL:", user.id);
+        }
+      } catch (err: any) {
+        console.error("Error en setup:", err);
+        Alert.alert("Error", err.message || "No se pudo iniciar");
       }
-      
-      await setAudioModeAsync({
-        allowsRecording: true,
-        playsInSilentMode: true,
-      });
-      
-      const user = await ensureAnonymousUser();
-      if (user) setUserId(user.id);
     })();
   }, []);
 
+  // Toast pequeño (Android nativo, iOS con alert mínimo)
   function showToast(msg: string) {
-    if (Platform.OS === 'android') {
+    if (Platform.OS === "android") {
       ToastAndroid.show(msg, ToastAndroid.SHORT);
     } else {
-      // iOS no tiene toast nativo, usamos alert sin botón visible
-      Alert.alert('', msg, [{ text: 'OK' }], { cancelable: true });
+      Alert.alert("", msg, [{ text: "OK" }], { cancelable: true });
     }
   }
 
@@ -45,8 +69,8 @@ export default function GrabarScreen() {
       audioRecorder.record();
       setIsRecording(true);
     } catch (err) {
-      console.error('Error al grabar:', err);
-      Alert.alert('Error', 'No se pudo iniciar la grabación');
+      console.error("Error al grabar:", err);
+      Alert.alert("Error", "No se pudo iniciar la grabación");
     }
   }
 
@@ -54,37 +78,37 @@ export default function GrabarScreen() {
     try {
       setIsRecording(false);
       setIsUploading(true);
-      
+
       await audioRecorder.stop();
       const uri = audioRecorder.uri;
-      
+
       if (!uri || !userId) {
-        throw new Error('Falta uri o userId');
+        throw new Error("Falta uri o userId");
       }
 
       // 1. Subir audio a Supabase Storage
       const base64 = await FileSystem.readAsStringAsync(uri, {
-        encoding: 'base64',
+        encoding: "base64",
       });
       const arrayBuffer = decode(base64);
       const fileName = `${userId}/${Date.now()}.m4a`;
 
       const { error: uploadError } = await supabase.storage
-        .from('voice-capsules')
+        .from("voice-capsules")
         .upload(fileName, arrayBuffer, {
-          contentType: 'audio/m4a',
+          contentType: "audio/m4a",
         });
 
       if (uploadError) throw uploadError;
 
-      // 2. Transcribir con Whisper
-      let transcript = '';
+      // 2. Transcribir con Whisper (no rompe si falla)
+      let transcript = "";
       let analysis = null;
-      
+
       try {
         transcript = await transcribeAudio(uri);
       } catch (err) {
-        console.warn('⚠️ Transcripción falló:', err);
+        console.warn("⚠️ Transcripción falló:", err);
       }
 
       // 3. Análisis + autoconfrontación con Claude
@@ -92,39 +116,51 @@ export default function GrabarScreen() {
         try {
           analysis = await analyzeAndConfront(transcript);
         } catch (err) {
-          console.warn('⚠️ Análisis falló:', err);
+          console.warn("⚠️ Análisis falló:", err);
         }
       }
 
-      // 4. Guardar todo en la tabla
-      const { error: insertError } = await supabase
-        .from('capsules')
-        .insert({
-          user_id: userId,
-          audio_url: fileName,
-          transcript: transcript || null,
-          sentiment_score: analysis?.sentiment_score ?? null,
-          emotions: analysis?.emotions ?? null,
-          topics: analysis?.topics ?? null,
-          confrontation_summary: analysis?.confrontation_summary ?? null,
-          confrontation_questions: analysis?.confrontation_questions ?? null,
-          confrontation_suggestion: analysis?.confrontation_suggestion ?? null,
-        });
+      // 4. Guardar todo en la tabla capsules
+      const { error: insertError } = await supabase.from("capsules").insert({
+        user_id: userId,
+        audio_url: fileName,
+        transcript: transcript || null,
+        sentiment_score: analysis?.sentiment_score ?? null,
+        emotions: analysis?.emotions ?? null,
+        topics: analysis?.topics ?? null,
+        confrontation_summary: analysis?.confrontation_summary ?? null,
+        confrontation_questions: analysis?.confrontation_questions ?? null,
+        confrontation_suggestion: analysis?.confrontation_suggestion ?? null,
+      });
 
       if (insertError) throw insertError;
 
-      showToast('Cápsula guardada en tus Cápsulas');
+      showToast("Cápsula guardada en tus Cápsulas");
     } catch (err: any) {
-      console.error('Error completo:', err);
-      Alert.alert('Error', err.message || 'No se pudo guardar');
+      console.error("Error completo:", err);
+      Alert.alert("Error", err.message || "No se pudo guardar");
     } finally {
       setIsUploading(false);
     }
   }
 
+  // Botón SOS: alineación con PED + servicios públicos
+  function callSOS() {
+    Alert.alert(
+      "Línea de la Vida",
+      "SAPTEL es una línea gratuita de apoyo emocional, disponible 24/7.",
+      [
+        { text: "Cancelar", style: "cancel" },
+        { text: "Llamar", onPress: () => Linking.openURL("tel:8002900024") },
+      ],
+    );
+  }
+
   return (
     <View style={styles.container}>
-      <Text style={styles.subtitle}>Graba lo que sientes hoy.{'\n'}Encuéntralo en tus Cápsulas.</Text>
+      <Text style={styles.subtitle}>
+        Graba lo que sientes hoy.{"\n"}Encuéntralo en tus Cápsulas.
+      </Text>
 
       <Pressable
         onPress={isRecording ? stopAndUpload : startRecording}
@@ -134,21 +170,27 @@ export default function GrabarScreen() {
         {isUploading ? (
           <ActivityIndicator size="large" color="#FFFFFF" />
         ) : (
-          <Text style={styles.buttonText}>{isRecording ? '⏹' : '🎤'}</Text>
+          <Text style={styles.buttonText}>{isRecording ? "⏹" : "🎤"}</Text>
         )}
       </Pressable>
 
       <Text style={styles.status}>
-        {isUploading 
-          ? 'Procesando tu cápsula...' 
-          : isRecording 
-            ? 'Grabando... toca para detener' 
-            : 'Toca el micrófono para empezar'}
+        {isUploading
+          ? "Procesando tu cápsula..."
+          : isRecording
+            ? "Grabando... toca para detener"
+            : "Toca el micrófono para empezar"}
       </Text>
+
+      {/* Botón SOS flotante en esquina inferior derecha */}
+      <Pressable onPress={callSOS} style={styles.sosFloat}>
+        <Text style={styles.sosFloatText}>SOS</Text>
+      </Pressable>
     </View>
   );
 }
 
+// Helper para convertir base64 a ArrayBuffer
 function decode(base64: string): ArrayBuffer {
   const binaryString = atob(base64);
   const bytes = new Uint8Array(binaryString.length);
@@ -161,40 +203,61 @@ function decode(base64: string): ArrayBuffer {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0F1729',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: "#0F1729",
+    alignItems: "center",
+    justifyContent: "center",
     paddingHorizontal: 20,
   },
   subtitle: {
-    color: '#9CA3AF',
+    color: "#9CA3AF",
     fontSize: 16,
-    textAlign: 'center',
+    textAlign: "center",
     marginBottom: 60,
   },
   button: {
     width: 160,
     height: 160,
     borderRadius: 80,
-    backgroundColor: '#8B7FFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#8B7FFF',
+    backgroundColor: "#8B7FFF",
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#8B7FFF",
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.6,
     shadowRadius: 20,
     elevation: 10,
   },
   buttonRecording: {
-    backgroundColor: '#EF4444',
+    backgroundColor: "#EF4444",
   },
   buttonText: {
     fontSize: 64,
   },
   status: {
-    color: '#9CA3AF',
+    color: "#9CA3AF",
     marginTop: 30,
     fontSize: 14,
-    textAlign: 'center',
+    textAlign: "center",
+  },
+  sosFloat: {
+    position: "absolute",
+    bottom: 30,
+    right: 24,
+    backgroundColor: "#EF4444",
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#EF4444",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.4,
+    shadowRadius: 8,
+    elevation: 6,
+  },
+  sosFloatText: {
+    color: "#FFFFFF",
+    fontWeight: "bold",
+    fontSize: 16,
   },
 });
