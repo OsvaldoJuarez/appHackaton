@@ -1,5 +1,10 @@
-import { AudioModule, RecordingPresets, useAudioRecorder } from "expo-audio";
-import * as FileSystem from "expo-file-system";
+import {
+  AudioModule,
+  RecordingPresets,
+  setAudioModeAsync,
+  useAudioRecorder,
+} from "expo-audio";
+import * as FileSystem from "expo-file-system/legacy";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -25,7 +30,14 @@ export default function GrabarScreen() {
       const status = await AudioModule.requestRecordingPermissionsAsync();
       if (!status.granted) {
         Alert.alert("Permiso requerido", "Necesitamos acceso al micrófono.");
+        return;
       }
+
+      // ESTO es lo que faltaba: habilitar grabación en iOS
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+      });
 
       const user = await ensureAnonymousUser();
       if (user) setUserId(user.id);
@@ -45,52 +57,66 @@ export default function GrabarScreen() {
 
   async function stopAndUpload() {
     try {
+      console.log("🛑 Deteniendo grabación...");
       setIsRecording(false);
       setIsUploading(true);
 
       await audioRecorder.stop();
       const uri = audioRecorder.uri;
 
-      if (!uri || !userId) {
-        throw new Error("Falta uri o userId");
+      console.log("📁 URI del audio:", uri);
+      console.log("👤 User ID:", userId);
+
+      if (!uri) {
+        console.error("❌ URI viene null/undefined");
+        throw new Error("Falta URI del audio");
       }
 
-    // Leer el archivo como base64 (API nueva de expo-file-system)
-    const base64 = await FileSystem.readAsStringAsync(uri, {
-      encoding: 'base64',
-    });
+      if (!userId) {
+        console.error("❌ userId viene null - problema de auth");
+        throw new Error("Falta userId");
+      }
 
-    // Convertir base64 a ArrayBuffer
+      console.log("📖 Leyendo archivo como base64...");
+      const base64 = await FileSystem.readAsStringAsync(uri, {
+        encoding: "base64",
+      });
+      console.log("✅ Base64 leído, tamaño:", base64.length);
+
       const arrayBuffer = decode(base64);
-
-      // Nombre del archivo: userId/timestamp.m4a
       const fileName = `${userId}/${Date.now()}.m4a`;
+      console.log("☁️ Subiendo a Supabase como:", fileName);
 
-      // Subir a Supabase Storage
       const { error: uploadError } = await supabase.storage
         .from("voice-capsules")
         .upload(fileName, arrayBuffer, {
           contentType: "audio/m4a",
         });
 
-      if (uploadError) throw uploadError;
+      if (uploadError) {
+        console.error("❌ Error de upload:", uploadError);
+        throw uploadError;
+      }
+      console.log("✅ Audio subido correctamente");
 
-      // Calcular fecha de unlock
       const unlockDate = new Date();
       unlockDate.setDate(unlockDate.getDate() + unlockDays);
 
-      // Insertar en la tabla capsules
       const { error: insertError } = await supabase.from("capsules").insert({
         user_id: userId,
         audio_url: fileName,
         unlock_date: unlockDate.toISOString(),
       });
 
-      if (insertError) throw insertError;
+      if (insertError) {
+        console.error("❌ Error al insertar en tabla:", insertError);
+        throw insertError;
+      }
+      console.log("✅ Cápsula registrada en BD");
 
       Alert.alert("¡Listo!", "Tu cápsula fue guardada.");
     } catch (err: any) {
-      console.error("Error completo:", err);
+      console.error("❌ Error completo:", err);
       Alert.alert("Error", err.message || "No se pudo guardar");
     } finally {
       setIsUploading(false);
