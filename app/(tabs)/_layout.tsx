@@ -1,75 +1,71 @@
-<<<<<<< HEAD
-import { Tabs } from 'expo-router';
-=======
+import { Ionicons } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
->>>>>>> origin/osva
 
 export default function TabLayout() {
   return (
     <Tabs
       screenOptions={{
-<<<<<<< HEAD
-        tabBarActiveTintColor: '#8B7FFF',
-        tabBarInactiveTintColor: '#6B7280',
-        tabBarStyle: {
-          backgroundColor: '#1A2238',
-          borderTopColor: '#2D3748',
-        },
-        headerStyle: {
-          backgroundColor: '#1A2238',
-        },
-        headerTitleStyle: {
-          color: '#FFFFFF',
-=======
         tabBarActiveTintColor: "#8B7FFF",
         tabBarInactiveTintColor: "#6B7280",
         tabBarStyle: {
           backgroundColor: "#1A2238",
           borderTopColor: "#2D3748",
+          height: 65,
+          paddingBottom: 10,
+          paddingTop: 8,
+        },
+        tabBarLabelStyle: {
+          fontSize: 12,
+          fontWeight: "600",
         },
         headerStyle: {
           backgroundColor: "#1A2238",
         },
         headerTitleStyle: {
           color: "#FFFFFF",
->>>>>>> origin/osva
         },
       }}
     >
       <Tabs.Screen
         name="index"
         options={{
-<<<<<<< HEAD
-          title: 'Grabar',
-          tabBarLabel: 'Grabar',
-=======
           title: "Grabar",
           tabBarLabel: "Grabar",
->>>>>>> origin/osva
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons
+              name={focused ? "mic" : "mic-outline"}
+              size={24}
+              color={color}
+            />
+          ),
         }}
       />
       <Tabs.Screen
         name="capsulas"
         options={{
-<<<<<<< HEAD
-          title: 'Mis Cápsulas',
-          tabBarLabel: 'Cápsulas',
-=======
-          title: "Mis Cápsulas",
-          tabBarLabel: "Cápsulas",
->>>>>>> origin/osva
+          title: "Mis Capsulas",
+          tabBarLabel: "Capsulas",
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons
+              name={focused ? "cube" : "cube-outline"}
+              size={24}
+              color={color}
+            />
+          ),
         }}
       />
       <Tabs.Screen
         name="viaje"
         options={{
-<<<<<<< HEAD
-          title: 'Mi Viaje',
-          tabBarLabel: 'Viaje',
-=======
           title: "Mi Viaje",
           tabBarLabel: "Viaje",
->>>>>>> origin/osva
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons
+              name={focused ? "map" : "map-outline"}
+              size={24}
+              color={color}
+            />
+          ),
         }}
       />
     </Tabs>

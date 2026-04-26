@@ -1,6 +1,6 @@
 import { useAudioPlayer } from "expo-audio";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
     ActivityIndicator,
     Alert,
@@ -11,6 +11,7 @@ import {
     TextInput,
     View,
 } from "react-native";
+import { ensureAnonymousUser } from "../../lib/auth";
 import { supabase } from "../../lib/supabase";
 
 type Capsule = {
@@ -39,17 +40,20 @@ export default function CapsulaDetailScreen() {
   const [isPlaying, setIsPlaying] = useState(false);
   const player = useAudioPlayer(signedUrl);
 
-  useEffect(() => {
-    loadCapsule();
-  }, [id]);
-
-  async function loadCapsule() {
+  const loadCapsule = useCallback(async () => {
     setLoading(true);
+
+    const user = await ensureAnonymousUser();
+    if (!user) {
+      setLoading(false);
+      return;
+    }
 
     const { data, error } = await supabase
       .from("capsules")
       .select("*")
       .eq("id", id)
+      .eq("user_id", user.id)
       .single();
 
     if (error || !data) {
@@ -69,7 +73,11 @@ export default function CapsulaDetailScreen() {
     if (urlData) setSignedUrl(urlData.signedUrl);
 
     setLoading(false);
-  }
+  }, [id, router]);
+
+  useEffect(() => {
+    loadCapsule();
+  }, [loadCapsule]);
 
   function togglePlay() {
     if (isPlaying) {
@@ -149,7 +157,7 @@ export default function CapsulaDetailScreen() {
         {capsule.transcript && (
           <View style={styles.section}>
             <Text style={styles.sectionLabel}>Lo que dijiste</Text>
-            <Text style={styles.transcript}>"{capsule.transcript}"</Text>
+            <Text style={styles.transcript}>{`"${capsule.transcript}"`}</Text>
           </View>
         )}
 
