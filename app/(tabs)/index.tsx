@@ -1,48 +1,43 @@
-import {
-  AudioModule,
-  RecordingPresets,
-  setAudioModeAsync,
-  useAudioRecorder,
-} from "expo-audio";
-import * as FileSystem from "expo-file-system/legacy";
-import { useEffect, useState } from "react";
-import {
-  ActivityIndicator,
-  Alert,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
-import { ensureAnonymousUser } from "../../lib/auth";
-import { supabase } from "../../lib/supabase";
+import { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, Pressable, Alert, ActivityIndicator, ToastAndroid, Platform } from 'react-native';
+import { useAudioRecorder, RecordingPresets, AudioModule, setAudioModeAsync } from 'expo-audio';
+import * as FileSystem from 'expo-file-system/legacy';
+import { supabase } from '../../lib/supabase';
+import { ensureAnonymousUser } from '../../lib/auth';
+import { transcribeAudio, analyzeAndConfront } from '../../lib/ai';
 
 export default function GrabarScreen() {
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const [isRecording, setIsRecording] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
-  const [unlockDays, setUnlockDays] = useState(1);
   const [userId, setUserId] = useState<string | null>(null);
 
-  // Inicializar usuario anónimo y permisos al cargar
   useEffect(() => {
     (async () => {
       const status = await AudioModule.requestRecordingPermissionsAsync();
       if (!status.granted) {
-        Alert.alert("Permiso requerido", "Necesitamos acceso al micrófono.");
+        Alert.alert('Permiso requerido', 'Necesitamos acceso al micrófono.');
         return;
       }
-
-      // ESTO es lo que faltaba: habilitar grabación en iOS
+      
       await setAudioModeAsync({
         allowsRecording: true,
         playsInSilentMode: true,
       });
-
+      
       const user = await ensureAnonymousUser();
       if (user) setUserId(user.id);
     })();
   }, []);
+
+  function showToast(msg: string) {
+    if (Platform.OS === 'android') {
+      ToastAndroid.show(msg, ToastAndroid.SHORT);
+    } else {
+      // iOS no tiene toast nativo, usamos alert sin botón visible
+      Alert.alert('', msg, [{ text: 'OK' }], { cancelable: true });
+    }
+  }
 
   async function startRecording() {
     try {
@@ -50,74 +45,78 @@ export default function GrabarScreen() {
       audioRecorder.record();
       setIsRecording(true);
     } catch (err) {
-      console.error("Error al grabar:", err);
-      Alert.alert("Error", "No se pudo iniciar la grabación");
+      console.error('Error al grabar:', err);
+      Alert.alert('Error', 'No se pudo iniciar la grabación');
     }
   }
 
   async function stopAndUpload() {
     try {
-      console.log("🛑 Deteniendo grabación...");
       setIsRecording(false);
       setIsUploading(true);
-
+      
       await audioRecorder.stop();
       const uri = audioRecorder.uri;
-
-      console.log("📁 URI del audio:", uri);
-      console.log("👤 User ID:", userId);
-
-      if (!uri) {
-        console.error("❌ URI viene null/undefined");
-        throw new Error("Falta URI del audio");
+      
+      if (!uri || !userId) {
+        throw new Error('Falta uri o userId');
       }
 
-      if (!userId) {
-        console.error("❌ userId viene null - problema de auth");
-        throw new Error("Falta userId");
-      }
-
-      console.log("📖 Leyendo archivo como base64...");
+      // 1. Subir audio a Supabase Storage
       const base64 = await FileSystem.readAsStringAsync(uri, {
-        encoding: "base64",
+        encoding: 'base64',
       });
-      console.log("✅ Base64 leído, tamaño:", base64.length);
-
       const arrayBuffer = decode(base64);
       const fileName = `${userId}/${Date.now()}.m4a`;
-      console.log("☁️ Subiendo a Supabase como:", fileName);
 
       const { error: uploadError } = await supabase.storage
-        .from("voice-capsules")
+        .from('voice-capsules')
         .upload(fileName, arrayBuffer, {
-          contentType: "audio/m4a",
+          contentType: 'audio/m4a',
         });
 
-      if (uploadError) {
-        console.error("❌ Error de upload:", uploadError);
-        throw uploadError;
+      if (uploadError) throw uploadError;
+
+      // 2. Transcribir con Whisper
+      let transcript = '';
+      let analysis = null;
+      
+      try {
+        transcript = await transcribeAudio(uri);
+      } catch (err) {
+        console.warn('⚠️ Transcripción falló:', err);
       }
-      console.log("✅ Audio subido correctamente");
 
-      const unlockDate = new Date();
-      unlockDate.setDate(unlockDate.getDate() + unlockDays);
-
-      const { error: insertError } = await supabase.from("capsules").insert({
-        user_id: userId,
-        audio_url: fileName,
-        unlock_date: unlockDate.toISOString(),
-      });
-
-      if (insertError) {
-        console.error("❌ Error al insertar en tabla:", insertError);
-        throw insertError;
+      // 3. Análisis + autoconfrontación con Claude
+      if (transcript) {
+        try {
+          analysis = await analyzeAndConfront(transcript);
+        } catch (err) {
+          console.warn('⚠️ Análisis falló:', err);
+        }
       }
-      console.log("✅ Cápsula registrada en BD");
 
-      Alert.alert("¡Listo!", "Tu cápsula fue guardada.");
+      // 4. Guardar todo en la tabla
+      const { error: insertError } = await supabase
+        .from('capsules')
+        .insert({
+          user_id: userId,
+          audio_url: fileName,
+          transcript: transcript || null,
+          sentiment_score: analysis?.sentiment_score ?? null,
+          emotions: analysis?.emotions ?? null,
+          topics: analysis?.topics ?? null,
+          confrontation_summary: analysis?.confrontation_summary ?? null,
+          confrontation_questions: analysis?.confrontation_questions ?? null,
+          confrontation_suggestion: analysis?.confrontation_suggestion ?? null,
+        });
+
+      if (insertError) throw insertError;
+
+      showToast('Cápsula guardada en tus Cápsulas');
     } catch (err: any) {
-      console.error("❌ Error completo:", err);
-      Alert.alert("Error", err.message || "No se pudo guardar");
+      console.error('Error completo:', err);
+      Alert.alert('Error', err.message || 'No se pudo guardar');
     } finally {
       setIsUploading(false);
     }
@@ -125,9 +124,7 @@ export default function GrabarScreen() {
 
   return (
     <View style={styles.container}>
-      <Text style={styles.subtitle}>
-        Graba lo que sientes hoy.{"\n"}Escúchalo cuando estés listo.
-      </Text>
+      <Text style={styles.subtitle}>Graba lo que sientes hoy.{'\n'}Encuéntralo en tus Cápsulas.</Text>
 
       <Pressable
         onPress={isRecording ? stopAndUpload : startRecording}
@@ -137,44 +134,21 @@ export default function GrabarScreen() {
         {isUploading ? (
           <ActivityIndicator size="large" color="#FFFFFF" />
         ) : (
-          <Text style={styles.buttonText}>{isRecording ? "⏹" : "🎤"}</Text>
+          <Text style={styles.buttonText}>{isRecording ? '⏹' : '🎤'}</Text>
         )}
       </Pressable>
 
       <Text style={styles.status}>
-        {isUploading
-          ? "Subiendo..."
-          : isRecording
-            ? "Grabando... (toca para detener)"
-            : "Toca para empezar"}
+        {isUploading 
+          ? 'Procesando tu cápsula...' 
+          : isRecording 
+            ? 'Grabando... toca para detener' 
+            : 'Toca el micrófono para empezar'}
       </Text>
-
-      <View style={styles.lockSelector}>
-        <Text style={styles.lockLabel}>
-          ¿En cuántos días se abrirá el candado?
-        </Text>
-        <View style={styles.lockOptions}>
-          {[1, 3, 7, 14].map((days) => (
-            <Pressable
-              key={days}
-              onPress={() => setUnlockDays(days)}
-              style={[
-                styles.lockOption,
-                unlockDays === days && styles.lockOptionActive,
-              ]}
-            >
-              <Text style={styles.lockOptionText}>
-                {days} {days === 1 ? "día" : "días"}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-      </View>
     </View>
   );
 }
 
-// Helper para convertir base64 a ArrayBuffer
 function decode(base64: string): ArrayBuffer {
   const binaryString = atob(base64);
   const bytes = new Uint8Array(binaryString.length);
@@ -187,68 +161,40 @@ function decode(base64: string): ArrayBuffer {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#0F1729",
-    alignItems: "center",
-    paddingTop: 40,
+    backgroundColor: '#0F1729',
+    alignItems: 'center',
+    justifyContent: 'center',
     paddingHorizontal: 20,
   },
   subtitle: {
-    color: "#9CA3AF",
+    color: '#9CA3AF',
     fontSize: 16,
-    textAlign: "center",
+    textAlign: 'center',
     marginBottom: 60,
   },
   button: {
     width: 160,
     height: 160,
     borderRadius: 80,
-    backgroundColor: "#8B7FFF",
-    alignItems: "center",
-    justifyContent: "center",
-    shadowColor: "#8B7FFF",
+    backgroundColor: '#8B7FFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#8B7FFF',
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.6,
     shadowRadius: 20,
     elevation: 10,
   },
   buttonRecording: {
-    backgroundColor: "#EF4444",
+    backgroundColor: '#EF4444',
   },
   buttonText: {
     fontSize: 64,
   },
   status: {
-    color: "#9CA3AF",
-    marginTop: 20,
+    color: '#9CA3AF',
+    marginTop: 30,
     fontSize: 14,
-  },
-  lockSelector: {
-    marginTop: 60,
-    width: "100%",
-  },
-  lockLabel: {
-    color: "#9CA3AF",
-    textAlign: "center",
-    marginBottom: 12,
-  },
-  lockOptions: {
-    flexDirection: "row",
-    justifyContent: "space-around",
-  },
-  lockOption: {
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 8,
-    backgroundColor: "#1A2238",
-    borderWidth: 1,
-    borderColor: "#2D3748",
-  },
-  lockOptionActive: {
-    backgroundColor: "#8B7FFF",
-    borderColor: "#8B7FFF",
-  },
-  lockOptionText: {
-    color: "#FFFFFF",
-    fontSize: 14,
+    textAlign: 'center',
   },
 });
