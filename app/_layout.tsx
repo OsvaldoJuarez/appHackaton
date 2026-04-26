@@ -19,9 +19,17 @@ export default function RootLayout() {
 
         const alertResult = await checkForAlert(user.id);
 
+        if (alertResult.shouldAlert && alertResult.kind === "underlying") {
+          await markAlertShown(user.id);
+          setTimeout(() => {
+            router.replace("/debajo" as any);
+          }, 100);
+          return;
+        }
+
         if (alertResult.shouldAlert && alertResult.rescueCapsule) {
           await markAlertShown(user.id);
-          // Pequeño delay para que la nav esté lista
+          // Pequeno delay para que la navegacion este lista.
           setTimeout(() => {
             router.replace({
               pathname: "/alerta" as any,
@@ -60,7 +68,11 @@ export default function RootLayout() {
     <Stack>
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="alerta" options={{ headerShown: false }} />
-      <Stack.Screen name="capsula/[id]" options={{ title: "Tu Cápsula" }} />
+      <Stack.Screen name="crisis" options={{ headerShown: false }} />
+      <Stack.Screen name="debajo" options={{ headerShown: false }} />
+      <Stack.Screen name="positivas" options={{ title: "Capsulas positivas" }} />
+      <Stack.Screen name="rescate" options={{ title: "Capsula positiva" }} />
+      <Stack.Screen name="capsula/[id]" options={{ title: "Tu Capsula" }} />
     </Stack>
   );
 }

@@ -2,16 +2,18 @@ import { useAudioPlayer } from "expo-audio";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import {
-    ActivityIndicator,
-    Alert,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
+  ActivityIndicator,
+  Alert,
+  Linking,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from "react-native";
 import { ensureAnonymousUser } from "../../lib/auth";
+import { assessTranscriptForCrisis, isVeryLowSentiment } from "../../lib/safety";
 import { supabase } from "../../lib/supabase";
 
 type Capsule = {
@@ -37,6 +39,7 @@ export default function CapsulaDetailScreen() {
   const [signedUrl, setSignedUrl] = useState<string | null>(null);
   const [response, setResponse] = useState("");
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const player = useAudioPlayer(signedUrl);
 
@@ -57,7 +60,7 @@ export default function CapsulaDetailScreen() {
       .single();
 
     if (error || !data) {
-      Alert.alert("Error", "No se pudo cargar la cápsula");
+      Alert.alert("Error", "No se pudo cargar la capsula");
       router.back();
       return;
     }
@@ -65,13 +68,11 @@ export default function CapsulaDetailScreen() {
     setCapsule(data);
     setResponse(data.user_response || "");
 
-    // Generar signed URL para el audio
     const { data: urlData } = await supabase.storage
       .from("voice-capsules")
       .createSignedUrl(data.audio_url, 3600);
 
     if (urlData) setSignedUrl(urlData.signedUrl);
-
     setLoading(false);
   }, [id, router]);
 
@@ -83,10 +84,11 @@ export default function CapsulaDetailScreen() {
     if (isPlaying) {
       player.pause();
       setIsPlaying(false);
-    } else {
-      player.play();
-      setIsPlaying(true);
+      return;
     }
+
+    player.play();
+    setIsPlaying(true);
   }
 
   async function saveResponse() {
@@ -108,8 +110,75 @@ export default function CapsulaDetailScreen() {
       return;
     }
 
-    Alert.alert("Guardado", "Tu reflexión fue guardada.");
-    loadCapsule(); // recargar para reflejar el estado
+    Alert.alert("Guardado", "Tu reflexion fue guardada.");
+    loadCapsule();
+  }
+
+  function callImmediateHelp() {
+    Alert.alert(
+      "Ayuda inmediata",
+      "Si estas en peligro o sientes que podrias hacerte dano, conecta con apoyo humano ahora.",
+      [
+        { text: "Cancelar", style: "cancel" },
+        { text: "988 US", onPress: () => Linking.openURL("tel:988") },
+        {
+          text: "Linea de la Vida MX",
+          onPress: () => Linking.openURL("tel:8009112000"),
+        },
+      ],
+    );
+  }
+
+  function confirmDeleteCapsule() {
+    if (!capsule || deleting) return;
+
+    Alert.alert(
+      "Eliminar capsula",
+      "Esta accion borrara esta capsula y su audio. No se puede deshacer.",
+      [
+        { text: "Cancelar", style: "cancel" },
+        {
+          text: "Eliminar",
+          style: "destructive",
+          onPress: deleteCapsule,
+        },
+      ],
+    );
+  }
+
+  async function deleteCapsule() {
+    if (!capsule) return;
+
+    setDeleting(true);
+
+    try {
+      if (isPlaying) {
+        player.pause();
+        setIsPlaying(false);
+      }
+
+      const { error: deleteError } = await supabase
+        .from("capsules")
+        .delete()
+        .eq("id", capsule.id);
+
+      if (deleteError) throw deleteError;
+
+      const { error: storageError } = await supabase.storage
+        .from("voice-capsules")
+        .remove([capsule.audio_url]);
+
+      if (storageError) {
+        console.warn("No se pudo borrar el audio:", storageError);
+      }
+
+      router.replace("/(tabs)/capsulas" as any);
+    } catch (err: any) {
+      console.error("Error eliminando capsula:", err);
+      Alert.alert("Error", err.message || "No se pudo eliminar la capsula");
+    } finally {
+      setDeleting(false);
+    }
   }
 
   if (loading) {
@@ -129,12 +198,15 @@ export default function CapsulaDetailScreen() {
     hour: "2-digit",
     minute: "2-digit",
   });
+  const needsSupport =
+    assessTranscriptForCrisis(capsule.transcript).isCrisis ||
+    isVeryLowSentiment(capsule.sentiment_score);
 
   return (
     <>
       <Stack.Screen
         options={{
-          title: "Tu Cápsula",
+          title: "Tu Capsula",
           headerStyle: { backgroundColor: "#1A2238" },
           headerTintColor: "#FFFFFF",
         }}
@@ -145,15 +217,25 @@ export default function CapsulaDetailScreen() {
       >
         <Text style={styles.date}>{dateStr}</Text>
 
-        {/* AUDIO PLAYER */}
+        <Pressable
+          onPress={confirmDeleteCapsule}
+          disabled={deleting}
+          style={[styles.deleteButton, deleting && styles.deleteButtonDisabled]}
+        >
+          {deleting ? (
+            <ActivityIndicator color="#FCA5A5" />
+          ) : (
+            <Text style={styles.deleteButtonText}>Eliminar capsula</Text>
+          )}
+        </Pressable>
+
         <Pressable onPress={togglePlay} style={styles.playerCard}>
-          <Text style={styles.playerIcon}>{isPlaying ? "⏸" : "▶"}</Text>
+          <Text style={styles.playerIcon}>{isPlaying ? "Pausa" : "Play"}</Text>
           <Text style={styles.playerLabel}>
             {isPlaying ? "Reproduciendo tu voz..." : "Escuchar tu voz"}
           </Text>
         </Pressable>
 
-        {/* TRANSCRIPCIÓN */}
         {capsule.transcript && (
           <View style={styles.section}>
             <Text style={styles.sectionLabel}>Lo que dijiste</Text>
@@ -161,29 +243,43 @@ export default function CapsulaDetailScreen() {
           </View>
         )}
 
-        {/* EMOCIONES + TEMAS */}
         {(capsule.emotions || capsule.topics) && (
           <View style={styles.section}>
-            <Text style={styles.sectionLabel}>Lo que detecté</Text>
+            <Text style={styles.sectionLabel}>Lo que detecte</Text>
             <View style={styles.tagsRow}>
-              {capsule.emotions?.map((e, i) => (
-                <View key={`e-${i}`} style={[styles.tag, styles.emotionTag]}>
-                  <Text style={styles.tagText}>{e}</Text>
+              {capsule.emotions?.map((emotion, index) => (
+                <View
+                  key={`emotion-${index}`}
+                  style={[styles.tag, styles.emotionTag]}
+                >
+                  <Text style={styles.tagText}>{emotion}</Text>
                 </View>
               ))}
-              {capsule.topics?.map((t, i) => (
-                <View key={`t-${i}`} style={styles.tag}>
-                  <Text style={styles.tagText}>{t}</Text>
+              {capsule.topics?.map((topic, index) => (
+                <View key={`topic-${index}`} style={styles.tag}>
+                  <Text style={styles.tagText}>{topic}</Text>
                 </View>
               ))}
             </View>
           </View>
         )}
 
-        {/* AUTOCONFRONTACIÓN */}
+        {needsSupport && (
+          <View style={styles.supportCard}>
+            <Text style={styles.supportTitle}>Antes de seguir</Text>
+            <Text style={styles.supportText}>
+              Esta capsula suena especialmente pesada. Si ahora mismo no estas
+              a salvo, busca a alguien cercano y llama a una linea de apoyo.
+            </Text>
+            <Pressable onPress={callImmediateHelp} style={styles.supportButton}>
+              <Text style={styles.supportButtonText}>Necesito ayuda ahora</Text>
+            </Pressable>
+          </View>
+        )}
+
         {capsule.confrontation_summary && (
           <View style={styles.confrontationCard}>
-            <Text style={styles.confrontationTitle}>Espejo</Text>
+            <Text style={styles.confrontationTitle}>Espejo cuidadoso</Text>
             <Text style={styles.confrontationText}>
               {capsule.confrontation_summary}
             </Text>
@@ -191,10 +287,10 @@ export default function CapsulaDetailScreen() {
             {capsule.confrontation_questions &&
               capsule.confrontation_questions.length > 0 && (
                 <View style={styles.questionsBlock}>
-                  {capsule.confrontation_questions.map((q, i) => (
-                    <View key={i} style={styles.questionRow}>
+                  {capsule.confrontation_questions.map((question, index) => (
+                    <View key={index} style={styles.questionRow}>
                       <Text style={styles.questionMark}>?</Text>
-                      <Text style={styles.questionText}>{q}</Text>
+                      <Text style={styles.questionText}>{question}</Text>
                     </View>
                   ))}
                 </View>
@@ -202,7 +298,7 @@ export default function CapsulaDetailScreen() {
 
             {capsule.confrontation_suggestion && (
               <View style={styles.suggestionBlock}>
-                <Text style={styles.suggestionLabel}>💡 Sugerencia</Text>
+                <Text style={styles.suggestionLabel}>Sugerencia</Text>
                 <Text style={styles.suggestionText}>
                   {capsule.confrontation_suggestion}
                 </Text>
@@ -211,7 +307,6 @@ export default function CapsulaDetailScreen() {
           </View>
         )}
 
-        {/* RESPUESTA DEL USUARIO */}
         <View style={styles.section}>
           <Text style={styles.sectionLabel}>Tu respuesta</Text>
           {capsule.user_response_at ? (
@@ -223,7 +318,7 @@ export default function CapsulaDetailScreen() {
           <TextInput
             style={styles.responseInput}
             multiline
-            placeholder="¿Cómo te sientes ahora al verte así? ¿Qué responderías a las preguntas?"
+            placeholder="Como te sientes ahora al verte asi? Que responderias a las preguntas?"
             placeholderTextColor="#6B7280"
             value={response}
             onChangeText={setResponse}
@@ -241,8 +336,8 @@ export default function CapsulaDetailScreen() {
             ) : (
               <Text style={styles.saveButtonText}>
                 {capsule.user_response
-                  ? "Actualizar reflexión"
-                  : "Guardar reflexión"}
+                  ? "Actualizar reflexion"
+                  : "Guardar reflexion"}
               </Text>
             )}
           </Pressable>
@@ -263,6 +358,23 @@ const styles = StyleSheet.create({
     marginBottom: 20,
     textTransform: "capitalize",
   },
+  deleteButton: {
+    alignSelf: "center",
+    borderWidth: 1,
+    borderColor: "#EF4444",
+    borderRadius: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    marginBottom: 16,
+  },
+  deleteButtonDisabled: {
+    opacity: 0.55,
+  },
+  deleteButtonText: {
+    color: "#FCA5A5",
+    fontSize: 13,
+    fontWeight: "800",
+  },
   playerCard: {
     flexDirection: "row",
     alignItems: "center",
@@ -274,7 +386,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#8B7FFF",
   },
-  playerIcon: { fontSize: 28, color: "#8B7FFF", marginRight: 12 },
+  playerIcon: {
+    color: "#8B7FFF",
+    fontSize: 14,
+    fontWeight: "800",
+    marginRight: 12,
+  },
   playerLabel: { color: "#FFFFFF", fontSize: 16, fontWeight: "500" },
   section: { marginBottom: 24 },
   sectionLabel: {
@@ -303,6 +420,37 @@ const styles = StyleSheet.create({
   },
   emotionTag: { backgroundColor: "#3B2A5C" },
   tagText: { color: "#E5E7EB", fontSize: 13 },
+  supportCard: {
+    backgroundColor: "#2A1720",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#EF4444",
+    padding: 16,
+    marginBottom: 24,
+  },
+  supportTitle: {
+    color: "#FCA5A5",
+    fontSize: 15,
+    fontWeight: "800",
+    marginBottom: 8,
+  },
+  supportText: {
+    color: "#F3F4F6",
+    fontSize: 14,
+    lineHeight: 20,
+    marginBottom: 12,
+  },
+  supportButton: {
+    backgroundColor: "#EF4444",
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: "center",
+  },
+  supportButtonText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "800",
+  },
   confrontationCard: {
     backgroundColor: "#1E1B3A",
     borderRadius: 14,

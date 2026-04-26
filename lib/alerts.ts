@@ -1,7 +1,17 @@
-import { supabase } from './supabase';
+import { supabase } from "./supabase";
+
+const RED_SENTIMENT_THRESHOLD = -0.3;
+const ALERT_COOLDOWN_HOURS = 12;
+const DEEP_RED_CAPSULES = 5;
+
+type RecentCapsule = {
+  sentiment_score: number | null;
+  created_at: string;
+};
 
 export type AlertResult = {
   shouldAlert: boolean;
+  kind?: "rescue" | "underlying";
   rescueCapsule?: {
     id: string;
     audio_url: string;
@@ -12,76 +22,115 @@ export type AlertResult = {
 };
 
 export async function checkForAlert(userId: string): Promise<AlertResult> {
-  // 1. Verificar si ya alertamos hoy (anti-spam)
   const { data: state } = await supabase
-    .from('user_state')
-    .select('last_alert_at')
-    .eq('user_id', userId)
+    .from("user_state")
+    .select("last_alert_at")
+    .eq("user_id", userId)
     .maybeSingle();
 
-  if (state?.last_alert_at) {
-    const lastAlert = new Date(state.last_alert_at);
-    const hoursSince = (Date.now() - lastAlert.getTime()) / (1000 * 60 * 60);
-    if (hoursSince < 12) {
-      console.log('⏭️ Alerta ya mostrada en últimas 12h');
-      return { shouldAlert: false };
-    }
-  }
-
-  // 2. Traer últimas 3 cápsulas con sentiment
   const { data: recent } = await supabase
-    .from('capsules')
-    .select('sentiment_score')
-    .eq('user_id', userId)
-    .not('sentiment_score', 'is', null)
-    .order('created_at', { ascending: false })
-    .limit(3);
+    .from("capsules")
+    .select("sentiment_score, created_at")
+    .eq("user_id", userId)
+    .not("sentiment_score", "is", null)
+    .order("created_at", { ascending: false });
 
-  if (!recent || recent.length < 3) {
-    console.log('⏭️ Menos de 3 cápsulas, sin alerta');
+  const allRedCapsules = getRedCapsules(recent || []);
+  const redCapsulesSinceLastDeepAlert = getCapsulesAfter(
+    allRedCapsules,
+    state?.last_alert_at,
+  );
+
+  if (redCapsulesSinceLastDeepAlert.length >= DEEP_RED_CAPSULES) {
+    return {
+      shouldAlert: true,
+      kind: "underlying",
+    };
+  }
+
+  if (state?.last_alert_at && isInsideCooldown(state.last_alert_at)) {
     return { shouldAlert: false };
   }
 
-  // 3. Calcular promedio
-  const avgSentiment = recent.reduce((sum, c) => sum + (c.sentiment_score || 0), 0) / recent.length;
-  console.log('📊 Sentiment promedio últimas 3:', avgSentiment);
-
-  if (avgSentiment > -0.3) {
-    console.log('⏭️ Promedio no es suficientemente negativo');
+  if (allRedCapsules.length === 0) {
     return { shouldAlert: false };
   }
 
-  // 4. Buscar cápsula de rescate (la más positiva en últimos 30 días)
-  const thirtyDaysAgo = new Date();
-  thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-
-  const { data: rescue } = await supabase
-    .from('capsules')
-    .select('id, audio_url, transcript, created_at, sentiment_score')
-    .eq('user_id', userId)
-    .gte('created_at', thirtyDaysAgo.toISOString())
-    .gt('sentiment_score', 0.3)
-    .order('sentiment_score', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
+  const rescue = await findRescueCapsule(userId);
   if (!rescue) {
-    console.log('⏭️ No hay cápsula positiva de rescate');
     return { shouldAlert: false };
   }
 
-  console.log('🚨 ALERTA DISPARADA, cápsula de rescate:', rescue.id);
   return {
     shouldAlert: true,
+    kind: "rescue",
     rescueCapsule: rescue,
   };
 }
 
 export async function markAlertShown(userId: string) {
-  await supabase
-    .from('user_state')
-    .upsert({
-      user_id: userId,
-      last_alert_at: new Date().toISOString(),
-    });
+  await supabase.from("user_state").upsert({
+    user_id: userId,
+    last_alert_at: new Date().toISOString(),
+  });
+}
+
+function isInsideCooldown(lastAlertAt: string) {
+  const lastAlert = new Date(lastAlertAt);
+  const hoursSince = (Date.now() - lastAlert.getTime()) / (1000 * 60 * 60);
+  return hoursSince < ALERT_COOLDOWN_HOURS;
+}
+
+export function isRedSentiment(score?: number | null) {
+  return typeof score === "number" && score <= RED_SENTIMENT_THRESHOLD;
+}
+
+function getRedCapsules(recent: RecentCapsule[]) {
+  return recent.filter(
+    (capsule) =>
+      isRedSentiment(capsule.sentiment_score),
+  );
+}
+
+function getCapsulesAfter(capsules: RecentCapsule[], date?: string | null) {
+  if (!date) return capsules;
+
+  const timestamp = new Date(date).getTime();
+  return capsules.filter(
+    (capsule) => new Date(capsule.created_at).getTime() > timestamp,
+  );
+}
+
+export async function findRescueCapsule(userId: string) {
+  const { data } = await supabase
+    .from("capsules")
+    .select("id, audio_url, transcript, created_at, sentiment_score")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(500);
+
+  const rescueCapsules = (data || []).filter((capsule) =>
+    isRescueAudioUrl(capsule.audio_url),
+  );
+
+  if (rescueCapsules.length === 0) {
+    return null;
+  }
+
+  const randomIndex = getRandomIndex(rescueCapsules.length);
+  return rescueCapsules[randomIndex];
+}
+
+function isRescueAudioUrl(audioUrl: string) {
+  return audioUrl.includes("/rescue/") || audioUrl.includes("/rescue-");
+}
+
+function getRandomIndex(length: number) {
+  if (typeof crypto !== "undefined" && "getRandomValues" in crypto) {
+    const values = new Uint32Array(1);
+    crypto.getRandomValues(values);
+    return values[0] % length;
+  }
+
+  return Math.floor(Math.random() * length);
 }

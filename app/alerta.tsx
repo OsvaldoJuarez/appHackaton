@@ -1,3 +1,4 @@
+import { Ionicons } from "@expo/vector-icons";
 import { useAudioPlayer } from "expo-audio";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
@@ -64,23 +65,31 @@ export default function AlertaScreen() {
     loadRescueCapsule();
   }, [loadRescueCapsule]);
 
-  function togglePlay() {
-    if (isPlaying) {
-      player.pause();
-      setIsPlaying(false);
-    } else {
-      player.play();
-      setIsPlaying(true);
-    }
+  useEffect(() => {
+    if (!signedUrl) return;
+
+    player.play();
+    setIsPlaying(true);
+  }, [player, signedUrl]);
+
+  function listenAdvice() {
+    if (!signedUrl) return;
+
+    player.play();
+    setIsPlaying(true);
   }
 
   function callSOS() {
     Alert.alert(
-      "Linea de la Vida",
-      "Estas a punto de llamar a SAPTEL, una linea gratuita de apoyo emocional 24/7.",
+      "Ayuda inmediata",
+      "Si estas en peligro o sientes que podrias hacerte dano, conecta ahora con apoyo humano.",
       [
         { text: "Cancelar", style: "cancel" },
-        { text: "Llamar", onPress: () => Linking.openURL("tel:8002900024") },
+        { text: "988 US", onPress: () => Linking.openURL("tel:988") },
+        {
+          text: "Linea de la Vida MX",
+          onPress: () => Linking.openURL("tel:8009112000"),
+        },
       ],
     );
   }
@@ -97,29 +106,48 @@ export default function AlertaScreen() {
     );
   }
 
-  const daysSince = Math.floor(
-    (Date.now() - new Date(capsule.created_at).getTime()) /
-      (1000 * 60 * 60 * 24),
+  const daysSince = Math.max(
+    0,
+    Math.floor(
+      (Date.now() - new Date(capsule.created_at).getTime()) /
+        (1000 * 60 * 60 * 24),
+    ),
   );
 
   return (
     <>
       <Stack.Screen options={{ headerShown: false }} />
       <View style={styles.container}>
-        <View style={styles.content}>
-          <Text style={styles.icon}>Corazon</Text>
-          <Text style={styles.title}>He estado contigo</Text>
+        <View style={styles.dialog}>
+          <View style={styles.iconCircle}>
+            <Ionicons name="volume-high" size={30} color="#FFFFFF" />
+          </View>
+
+          <Text style={styles.title}>Una voz tuya puede acompanarte</Text>
           <Text style={styles.subtitle}>
-            Note que estos ultimos dias han sido dificiles.{"\n\n"}
-            Hace {daysSince} {daysSince === 1 ? "dia" : "dias"} grabaste una
-            capsula cuando te sentias bien.{"\n\n"}
-            Tu voz de ese dia quiere decirte algo.
+            Notamos que estos dias han sido pesados. Hay una capsula tuya de un
+            momento mas estable que podria ayudarte a respirar un poco.
           </Text>
 
-          <Pressable onPress={togglePlay} style={styles.playButton}>
-            <Text style={styles.playIcon}>{isPlaying ? "Pausa" : "Play"}</Text>
-            <Text style={styles.playLabel}>
-              {isPlaying ? "Escuchando tu voz..." : "Escuchar tu capsula"}
+          <View style={styles.pastCard}>
+            <Text style={styles.pastLabel}>Voz del pasado</Text>
+            <Text style={styles.pastText}>
+              Grabada hace {daysSince} {daysSince === 1 ? "dia" : "dias"}
+            </Text>
+          </View>
+
+          <Pressable
+            onPress={listenAdvice}
+            disabled={!signedUrl}
+            style={[styles.listenButton, !signedUrl && styles.disabledButton]}
+          >
+            <Ionicons
+              name={isPlaying ? "pause" : "play"}
+              size={18}
+              color="#FFFFFF"
+            />
+            <Text style={styles.listenLabel}>
+              {isPlaying ? "Reproduciendo consejo" : "Escuchar consejo"}
             </Text>
           </Pressable>
 
@@ -132,7 +160,7 @@ export default function AlertaScreen() {
           <Pressable onPress={callSOS} style={styles.sosButton}>
             <Text style={styles.sosLabel}>Necesito ayuda ahora</Text>
             <Text style={styles.sosSubLabel}>
-              Llamar a Linea de la Vida (gratis)
+              Llamar a una linea de apoyo
             </Text>
           </Pressable>
 
@@ -149,56 +177,87 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: "#0F1729",
-    paddingTop: 60,
     paddingHorizontal: 24,
+    paddingTop: 60,
     paddingBottom: 30,
   },
   center: { alignItems: "center", justifyContent: "center" },
-  content: { flex: 1, alignItems: "center", justifyContent: "center" },
-  icon: {
-    color: "#8B7FFF",
-    fontSize: 26,
-    fontWeight: "800",
+  dialog: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  iconCircle: {
+    width: 74,
+    height: 74,
+    borderRadius: 37,
+    backgroundColor: "#8B7FFF",
+    alignItems: "center",
+    justifyContent: "center",
     marginBottom: 24,
+    shadowColor: "#8B7FFF",
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.45,
+    shadowRadius: 18,
+    elevation: 8,
   },
   title: {
     color: "#FFFFFF",
     fontSize: 28,
-    fontWeight: "bold",
+    fontWeight: "800",
+    marginBottom: 14,
     textAlign: "center",
-    marginBottom: 20,
   },
   subtitle: {
     color: "#D1D5DB",
     fontSize: 16,
-    lineHeight: 24,
+    lineHeight: 23,
     textAlign: "center",
-    marginBottom: 40,
+    marginBottom: 26,
   },
-  playButton: {
+  pastCard: {
+    width: "100%",
+    backgroundColor: "#1A2238",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#2D3748",
+    padding: 16,
+    marginBottom: 18,
+  },
+  pastLabel: {
+    color: "#8B7FFF",
+    fontSize: 12,
+    fontWeight: "800",
+    marginBottom: 4,
+    textTransform: "uppercase",
+  },
+  pastText: {
+    color: "#E5E7EB",
+    fontSize: 15,
+  },
+  listenButton: {
+    minHeight: 54,
+    borderRadius: 12,
+    backgroundColor: "#8B7FFF",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#8B7FFF",
-    paddingVertical: 18,
-    paddingHorizontal: 32,
-    borderRadius: 16,
-    shadowColor: "#8B7FFF",
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.5,
-    shadowRadius: 20,
-    elevation: 10,
+    paddingHorizontal: 24,
+    gap: 8,
+    width: "100%",
   },
-  playIcon: { color: "#FFFFFF", fontSize: 14, fontWeight: "700", marginRight: 12 },
-  playLabel: { color: "#FFFFFF", fontSize: 16, fontWeight: "600" },
+  listenLabel: {
+    color: "#FFFFFF",
+    fontSize: 16,
+    fontWeight: "700",
+  },
   transcript: {
     color: "#9CA3AF",
     fontSize: 14,
     fontStyle: "italic",
-    textAlign: "center",
-    marginTop: 24,
     lineHeight: 20,
-    paddingHorizontal: 12,
+    marginTop: 20,
+    textAlign: "center",
   },
   actions: { gap: 12 },
   sosButton: {
@@ -209,11 +268,14 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     alignItems: "center",
   },
-  sosLabel: { color: "#EF4444", fontSize: 16, fontWeight: "600" },
+  sosLabel: { color: "#EF4444", fontSize: 16, fontWeight: "700" },
   sosSubLabel: { color: "#9CA3AF", fontSize: 12, marginTop: 2 },
   continueButton: {
     paddingVertical: 14,
     alignItems: "center",
   },
   continueLabel: { color: "#9CA3AF", fontSize: 14 },
+  disabledButton: {
+    opacity: 0.55,
+  },
 });

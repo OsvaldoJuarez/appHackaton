@@ -17,15 +17,24 @@ import {
   ToastAndroid,
   View,
 } from "react-native";
+import { useRouter } from "expo-router";
 import {
   analyzeAndConfront,
   transcribeAudio,
   type FullAnalysis,
 } from "../../lib/ai";
+import {
+  checkForAlert,
+  findRescueCapsule,
+  isRedSentiment,
+  markAlertShown,
+} from "../../lib/alerts";
 import { ensureAnonymousUser } from "../../lib/auth";
+import { assessTranscriptForCrisis } from "../../lib/safety";
 import { supabase } from "../../lib/supabase";
 
 export default function GrabarScreen() {
+  const router = useRouter();
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const [isRecording, setIsRecording] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -116,19 +125,68 @@ export default function GrabarScreen() {
         }
       }
 
-      const { error: insertError } = await supabase.from("capsules").insert({
-        user_id: userId,
-        audio_url: fileName,
-        transcript: transcript || null,
-        sentiment_score: analysis?.sentiment_score ?? null,
-        emotions: analysis?.emotions ?? null,
-        topics: analysis?.topics ?? null,
-        confrontation_summary: analysis?.confrontation_summary ?? null,
-        confrontation_questions: analysis?.confrontation_questions ?? null,
-        confrontation_suggestion: analysis?.confrontation_suggestion ?? null,
-      });
+      const crisisAssessment = assessTranscriptForCrisis(transcript);
+
+      const { data: savedCapsule, error: insertError } = await supabase
+        .from("capsules")
+        .insert({
+          user_id: userId,
+          audio_url: fileName,
+          transcript: transcript || null,
+          sentiment_score: analysis?.sentiment_score ?? null,
+          emotions: analysis?.emotions ?? null,
+          topics: analysis?.topics ?? null,
+          confrontation_summary: analysis?.confrontation_summary ?? null,
+          confrontation_questions: analysis?.confrontation_questions ?? null,
+          confrontation_suggestion: analysis?.confrontation_suggestion ?? null,
+        })
+        .select("id")
+        .single();
 
       if (insertError) throw insertError;
+
+      if (crisisAssessment.isCrisis) {
+        router.push({
+          pathname: "/crisis" as any,
+          params: { capsuleId: savedCapsule?.id },
+        });
+        return;
+      }
+
+      const currentAudioIsRed = isRedSentiment(analysis?.sentiment_score);
+
+      if (currentAudioIsRed) {
+        const alertResult = await checkForAlert(userId);
+
+        if (alertResult.shouldAlert && alertResult.kind === "underlying") {
+          await markAlertShown(userId);
+          router.push("/debajo" as any);
+          return;
+        }
+
+        // Solo usamos la capsula positiva cuando hay un audio rojo aislado.
+        // Cuando ya hay patron de mas de cuatro rojos, checkForAlert manda a /debajo.
+        const rescueCapsule =
+          alertResult.rescueCapsule ?? (await findRescueCapsule(userId));
+
+        if (rescueCapsule) {
+          if (alertResult.shouldAlert) {
+            await markAlertShown(userId);
+          }
+          router.push({
+            pathname: "/alerta" as any,
+            params: { capsuleId: rescueCapsule.id },
+          });
+          return;
+        }
+      }
+
+      const alertResult = await checkForAlert(userId);
+      if (alertResult.shouldAlert && alertResult.kind === "underlying") {
+        await markAlertShown(userId);
+        router.push("/debajo" as any);
+        return;
+      }
 
       showToast("Capsula guardada en tus Capsulas");
     } catch (err: any) {
@@ -141,11 +199,15 @@ export default function GrabarScreen() {
 
   function callSOS() {
     Alert.alert(
-      "Linea de la Vida",
-      "SAPTEL es una linea gratuita de apoyo emocional, disponible 24/7.",
+      "Ayuda inmediata",
+      "Si estas en peligro o sientes que podrias hacerte dano, conecta ahora con apoyo humano.",
       [
         { text: "Cancelar", style: "cancel" },
-        { text: "Llamar", onPress: () => Linking.openURL("tel:8002900024") },
+        { text: "988 US", onPress: () => Linking.openURL("tel:988") },
+        {
+          text: "Linea de la Vida MX",
+          onPress: () => Linking.openURL("tel:8009112000"),
+        },
       ],
     );
   }
@@ -153,7 +215,7 @@ export default function GrabarScreen() {
   return (
     <View style={styles.container}>
       <Text style={styles.subtitle}>
-        Graba lo que sientes hoy.{"\n"}Encuentralo en tus Capsulas.
+        Graba lo que sientes hoy.{"\n"}No tienes que ordenarlo antes de decirlo.
       </Text>
 
       <Pressable
@@ -170,7 +232,7 @@ export default function GrabarScreen() {
 
       <Text style={styles.status}>
         {isUploading
-          ? "Procesando tu capsula..."
+          ? "Guardando tu capsula con cuidado..."
           : isRecording
             ? "Grabando... toca para detener"
             : "Toca el microfono para empezar"}
