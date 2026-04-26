@@ -22,17 +22,17 @@ import {
 const questions = [
   {
     key: "whatHappened",
-    prompt: "Que fue lo que paso exactamente?",
+    prompt: "¿Que fue lo que paso exactamente?",
     hint: "Describe los hechos sin tener que acomodarlos perfecto.",
   },
   {
     key: "whatHurt",
-    prompt: "Que fue lo que mas te dolio de eso?",
+    prompt: "¿Que fue lo que mas te dolio de eso?",
     hint: "Nombra la parte que se quedo contigo.",
   },
   {
     key: "unmetNeed",
-    prompt: "Que necesitabas en ese momento que no recibiste?",
+    prompt: "¿Que necesitabas en ese momento que no recibiste?",
     hint: "Puede ser escucha, cuidado, respeto, descanso, claridad o compania.",
   },
 ] as const;
@@ -42,9 +42,7 @@ type Answers = Record<AnswerKey, string>;
 
 export default function DebajoScreen() {
   const router = useRouter();
-  const [mode, setMode] = useState<"choice" | "questions" | "result">(
-    "choice",
-  );
+  const [mode, setMode] = useState<"choice" | "questions" | "result">("choice");
   const [questionIndex, setQuestionIndex] = useState(0);
   const [answers, setAnswers] = useState<Answers>({
     whatHappened: "",

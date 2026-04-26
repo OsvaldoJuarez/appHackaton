@@ -5,11 +5,13 @@ import {
   useAudioRecorder,
 } from "expo-audio";
 import * as FileSystem from "expo-file-system/legacy";
-import { useEffect, useState } from "react";
+import { useRouter } from "expo-router";
+import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  Linking,
+  Animated,
+  Easing,
   Platform,
   Pressable,
   StyleSheet,
@@ -17,7 +19,6 @@ import {
   ToastAndroid,
   View,
 } from "react-native";
-import { useRouter } from "expo-router";
 import {
   analyzeAndConfront,
   transcribeAudio,
@@ -40,6 +41,98 @@ export default function GrabarScreen() {
   const [isUploading, setIsUploading] = useState(false);
   const [userId, setUserId] = useState<string | null>(null);
 
+  // ============================================
+  // ANIMACIONES
+  // ============================================
+  const fadeAnim = useRef(new Animated.Value(0)).current;
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+  const recordWave1 = useRef(new Animated.Value(0)).current;
+  const recordWave2 = useRef(new Animated.Value(0)).current;
+  const colorAnim = useRef(new Animated.Value(0)).current;
+
+  // Fade-in al cargar la pantalla
+  useEffect(() => {
+    Animated.timing(fadeAnim, {
+      toValue: 1,
+      duration: 800,
+      useNativeDriver: true,
+    }).start();
+  }, []);
+
+  // Pulso suave del botón cuando NO está grabando
+  useEffect(() => {
+    if (!isRecording && !isUploading) {
+      const pulse = Animated.loop(
+        Animated.sequence([
+          Animated.timing(pulseAnim, {
+            toValue: 1.06,
+            duration: 1500,
+            easing: Easing.inOut(Easing.ease),
+            useNativeDriver: true,
+          }),
+          Animated.timing(pulseAnim, {
+            toValue: 1,
+            duration: 1500,
+            easing: Easing.inOut(Easing.ease),
+            useNativeDriver: true,
+          }),
+        ]),
+      );
+      pulse.start();
+      return () => pulse.stop();
+    }
+  }, [isRecording, isUploading]);
+
+  // Ondas expansivas cuando ESTÁ grabando
+  useEffect(() => {
+    if (isRecording) {
+      const wave1 = Animated.loop(
+        Animated.timing(recordWave1, {
+          toValue: 1,
+          duration: 2000,
+          easing: Easing.out(Easing.ease),
+          useNativeDriver: true,
+        }),
+      );
+      const wave2 = Animated.loop(
+        Animated.sequence([
+          Animated.delay(1000),
+          Animated.timing(recordWave2, {
+            toValue: 1,
+            duration: 2000,
+            easing: Easing.out(Easing.ease),
+            useNativeDriver: true,
+          }),
+        ]),
+      );
+      wave1.start();
+      wave2.start();
+      return () => {
+        wave1.stop();
+        wave2.stop();
+        recordWave1.setValue(0);
+        recordWave2.setValue(0);
+      };
+    }
+  }, [isRecording]);
+
+  // Transición de color del botón al cambiar de estado
+  useEffect(() => {
+    Animated.timing(colorAnim, {
+      toValue: isRecording ? 1 : 0,
+      duration: 400,
+      useNativeDriver: false,
+    }).start();
+  }, [isRecording]);
+
+  const buttonBackgroundColor = colorAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ["#A78BFA", "#F87171"],
+  });
+
+  // ============================================
+  // SETUP (sin cambios)
+  // ============================================
   useEffect(() => {
     (async () => {
       try {
@@ -164,8 +257,6 @@ export default function GrabarScreen() {
           return;
         }
 
-        // Solo usamos la capsula positiva cuando hay un audio rojo aislado.
-        // Cuando ya hay patron de mas de cuatro rojos, checkForAlert manda a /debajo.
         const rescueCapsule =
           alertResult.rescueCapsule ?? (await findRescueCapsule(userId));
 
@@ -197,50 +288,115 @@ export default function GrabarScreen() {
     }
   }
 
-  function callSOS() {
-    Alert.alert(
-      "Ayuda inmediata",
-      "Si estas en peligro o sientes que podrias hacerte dano, conecta ahora con apoyo humano.",
-      [
-        { text: "Cancelar", style: "cancel" },
-        { text: "988 US", onPress: () => Linking.openURL("tel:988") },
-        {
-          text: "Linea de la Vida MX",
-          onPress: () => Linking.openURL("tel:8009112000"),
-        },
-      ],
-    );
-  }
-
+  // ============================================
+  // RENDER
+  // ============================================
   return (
     <View style={styles.container}>
-      <Text style={styles.subtitle}>
-        Graba lo que sientes hoy.{"\n"}No tienes que ordenarlo antes de decirlo.
-      </Text>
+      {/* Capa de gradiente sutil de fondo */}
+      <View style={styles.gradientOverlay} />
 
-      <Pressable
-        onPress={isRecording ? stopAndUpload : startRecording}
-        disabled={isUploading}
-        style={[styles.button, isRecording && styles.buttonRecording]}
-      >
-        {isUploading ? (
-          <ActivityIndicator size="large" color="#FFFFFF" />
-        ) : (
-          <Text style={styles.buttonText}>{isRecording ? "Stop" : "Mic"}</Text>
-        )}
-      </Pressable>
+      <Animated.View style={[styles.content, { opacity: fadeAnim }]}>
+        <Text style={styles.heading}>
+          {isRecording
+            ? "Te escucho"
+            : isUploading
+              ? "Procesando..."
+              : "¿Cómo estás hoy?"}
+        </Text>
 
-      <Text style={styles.status}>
-        {isUploading
-          ? "Guardando tu capsula con cuidado..."
-          : isRecording
-            ? "Grabando... toca para detener"
-            : "Toca el microfono para empezar"}
-      </Text>
+        <Text style={styles.subtitle}>
+          {isRecording
+            ? "Toma tu tiempo. No tienes que ordenarlo antes de decirlo."
+            : isUploading
+              ? "Estoy guardando tu cápsula con cuidado"
+              : "Graba lo que sientes. Sin filtros."}
+        </Text>
 
-      <Pressable onPress={callSOS} style={styles.sosFloat}>
-        <Text style={styles.sosFloatText}>SOS</Text>
-      </Pressable>
+        {/* Contenedor del botón con ondas */}
+        <View style={styles.buttonWrapper}>
+          {/* Ondas expansivas cuando graba */}
+          {isRecording && (
+            <>
+              <Animated.View
+                style={[
+                  styles.wave,
+                  {
+                    opacity: recordWave1.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0.5, 0],
+                    }),
+                    transform: [
+                      {
+                        scale: recordWave1.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: [1, 2.2],
+                        }),
+                      },
+                    ],
+                  },
+                ]}
+              />
+              <Animated.View
+                style={[
+                  styles.wave,
+                  {
+                    opacity: recordWave2.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0.5, 0],
+                    }),
+                    transform: [
+                      {
+                        scale: recordWave2.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: [1, 2.2],
+                        }),
+                      },
+                    ],
+                  },
+                ]}
+              />
+            </>
+          )}
+
+          {/* Botón principal con pulso y color animado */}
+          <Animated.View
+            style={[
+              {
+                transform: [{ scale: pulseAnim }],
+              },
+            ]}
+          >
+            <Pressable
+              onPress={isRecording ? stopAndUpload : startRecording}
+              disabled={isUploading}
+            >
+              <Animated.View
+                style={[
+                  styles.button,
+                  { backgroundColor: buttonBackgroundColor },
+                ]}
+              >
+                {isUploading ? (
+                  <ActivityIndicator size="large" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.buttonText}>
+                    {isRecording ? "■" : "●"}
+                  </Text>
+                )}
+              </Animated.View>
+            </Pressable>
+          </Animated.View>
+        </View>
+
+        <Text style={styles.hint}>
+          {isUploading
+            ? ""
+            : isRecording
+              ? "Toca para detener"
+              : "Toca para empezar"}
+        </Text>
+      </Animated.View>
     </View>
   );
 }
@@ -254,66 +410,93 @@ function decode(base64: string): ArrayBuffer {
   return bytes.buffer;
 }
 
+const PALETTE = {
+  bg: "#0A0E1F",
+  bgAccent: "#1A1B3A",
+  primary: "#A78BFA",
+  primaryDark: "#7C6AE0",
+  recording: "#F87171",
+  textPrimary: "#F1F5F9",
+  textSecondary: "#94A3B8",
+  textMuted: "#64748B",
+};
+
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#0F1729",
+    backgroundColor: PALETTE.bg,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 20,
+  },
+  gradientOverlay: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: PALETTE.bgAccent,
+    opacity: 0.4,
+  },
+  content: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 32,
+    width: "100%",
+  },
+  heading: {
+    color: PALETTE.textPrimary,
+    fontSize: 28,
+    fontWeight: "300",
+    letterSpacing: 0.5,
+    textAlign: "center",
+    marginBottom: 12,
   },
   subtitle: {
-    color: "#9CA3AF",
-    fontSize: 16,
+    color: PALETTE.textSecondary,
+    fontSize: 15,
     textAlign: "center",
-    marginBottom: 60,
+    marginBottom: 70,
+    lineHeight: 22,
+    paddingHorizontal: 16,
   },
-  button: {
-    width: 160,
-    height: 160,
-    borderRadius: 80,
-    backgroundColor: "#8B7FFF",
+  buttonWrapper: {
+    width: 260,
+    height: 260,
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#8B7FFF",
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.6,
-    shadowRadius: 20,
-    elevation: 10,
+    marginBottom: 40,
   },
-  buttonRecording: {
-    backgroundColor: "#EF4444",
+  wave: {
+    position: "absolute",
+    width: 220,
+    height: 220,
+    borderRadius: 110,
+    borderWidth: 2,
+    borderColor: PALETTE.recording,
+  },
+  button: {
+    width: 220,
+    height: 220,
+    borderRadius: 110,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: PALETTE.primary,
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.5,
+    shadowRadius: 24,
+    elevation: 12,
   },
   buttonText: {
     color: "#FFFFFF",
-    fontSize: 24,
-    fontWeight: "700",
+    fontSize: 68,
+    fontWeight: "300",
+    lineHeight: 76,
   },
-  status: {
-    color: "#9CA3AF",
-    marginTop: 30,
-    fontSize: 14,
-    textAlign: "center",
-  },
-  sosFloat: {
-    position: "absolute",
-    bottom: 30,
-    right: 24,
-    backgroundColor: "#EF4444",
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    alignItems: "center",
-    justifyContent: "center",
-    shadowColor: "#EF4444",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.4,
-    shadowRadius: 8,
-    elevation: 6,
-  },
-  sosFloatText: {
-    color: "#FFFFFF",
-    fontWeight: "bold",
-    fontSize: 16,
+  hint: {
+    color: PALETTE.textMuted,
+    fontSize: 13,
+    letterSpacing: 1.2,
+    textTransform: "uppercase",
+    fontWeight: "500",
   },
 });

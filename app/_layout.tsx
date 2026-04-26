@@ -65,7 +65,14 @@ export default function RootLayout() {
   }
 
   return (
-    <Stack>
+    <Stack
+      screenOptions={{
+    headerStyle: { backgroundColor: "#0A0E1F" },
+    headerTintColor: "#F1F5F9",
+    headerTitleStyle: { fontWeight: "500" },
+    contentStyle: { backgroundColor: "#0A0E1F" },
+  }}
+    >
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="alerta" options={{ headerShown: false }} />
       <Stack.Screen name="crisis" options={{ headerShown: false }} />
